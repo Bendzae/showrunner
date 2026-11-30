@@ -449,6 +449,32 @@ pub fn fetch_pull_all(project_path: &str) -> Result<String> {
 
 /// Pull the latest base branch (default "main") and create a task branch from it.
 pub fn create_task_branch(project_path: &str, branch_name: &str, base: Option<&str>) -> Result<()> {
+    // A branch someone already pushed (a PR's) is taken as it is on origin.
+    let pushed = Command::new("git")
+        .args(["-C", project_path, "fetch", "origin", branch_name])
+        .output()?
+        .status
+        .success();
+    if pushed {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                project_path,
+                "branch",
+                "--track",
+                branch_name,
+                &format!("origin/{branch_name}"),
+            ])
+            .output()?;
+        if !output.status.success() {
+            bail!(
+                "Failed to create branch {branch_name} from origin: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        return Ok(());
+    }
+
     let base = base.unwrap_or("main");
     // Try to fetch the latest base from origin
     let _ = Command::new("git")

@@ -150,6 +150,40 @@ pub fn create_task(
     Ok((branch, cm_name))
 }
 
+/// A PR's branch and, unless it is the default one, its base, for a task to
+/// review or continue it. `pr` is anything `gh pr view` takes.
+pub fn pr_branches(project_path: &str, pr: &str) -> Result<(String, Option<String>)> {
+    let output = std::process::Command::new("gh")
+        .args([
+            "pr",
+            "view",
+            pr,
+            "--json",
+            "headRefName,baseRefName,isCrossRepository",
+        ])
+        .current_dir(project_path)
+        .output()?;
+    if !output.status.success() {
+        bail!(
+            "no PR {pr}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let pr_json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    if pr_json["isCrossRepository"].as_bool() == Some(true) {
+        bail!("PR {pr} comes from a fork; its branch isn't on origin");
+    }
+    let branch = pr_json["headRefName"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let base = pr_json["baseRefName"]
+        .as_str()
+        .filter(|b| !matches!(*b, "main" | "master") && session::branch_exists(project_path, b))
+        .map(str::to_string);
+    Ok((branch, base))
+}
+
 /// Create an additional session on an existing task, numbered like the TUI does.
 pub fn create_session(
     cfg: &Config,

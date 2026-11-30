@@ -34,6 +34,7 @@ Managing tasks and sessions (usable from inside a session):
                                            [--group <g>] [--prompt <text>]
                                            [--agent claude|codex|pi]
                                            [--linear <url|id>]
+                                           [--pr <url|number>]  (on that PR's branch)
   showrunner task set-base <project> <task> <branch>   ('main' resets)
   showrunner task set-group <project> <task> [<group>]  (omit to ungroup)
   showrunner task set-linear <project> <task> [<url|id>] (omit to unlink;
@@ -747,18 +748,29 @@ fn cmd_task(args: &[String]) -> Result<()> {
 fn cmd_task_create(args: &[String]) -> Result<()> {
     let (positional, flags) = parse_args(
         args,
-        &["branch", "base", "group", "prompt", "agent", "linear"],
+        &["branch", "base", "group", "prompt", "agent", "linear", "pr"],
         &[],
     )?;
     let [project_name, task_name] = positional.as_slice() else {
         bail!(
-            "usage: task create <project> <name> [--branch <b>] [--base <b>] [--group <g>] \
-             [--prompt <text>] [--agent <id>] [--linear <url|id>]"
+            "usage: task create <project> <name> [--branch <b> [--base <b>] | --pr <url|number>] \
+             [--group <g>] [--prompt <text>] [--agent <id>] [--linear <url|id>]"
         );
     };
 
     let cfg = Config::load()?;
     let project = ops::find_project(&cfg, project_name)?;
+    let mut flags = flags;
+    if let Some(pr) = flags.remove("pr") {
+        if flags.contains_key("branch") || flags.contains_key("base") {
+            bail!("--pr sets the branch and base itself; leave out --branch and --base");
+        }
+        let (branch, base) = ops::pr_branches(&project.path, &pr)?;
+        flags.insert("branch".into(), branch);
+        if let Some(base) = base {
+            flags.insert("base".into(), base);
+        }
+    }
     let agent = ops::resolve_agent(&cfg, flags.get("agent").map(String::as_str))?;
     let linear = flags
         .get("linear")

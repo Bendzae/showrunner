@@ -395,7 +395,7 @@ Besides the TUI and `serve`, the binary exposes the same task/session operations
 
 ```sh
 showrunner list [--json] [--project <name>] [--stats]   # projects, tasks, live sessions + status (--stats: diffs, branches, PRs)
-showrunner task create <project> <name> [--branch <b>] [--base <b>] [--group <g>] [--prompt <text>] [--agent claude|codex|pi]
+showrunner task create <project> <name> [--branch <b>] [--base <b>] [--pr <url|number>] [--group <g>] [--prompt <text>] [--agent claude|codex|pi]
 showrunner task set-base <project> <task> <branch>   # 'main' resets to the default
 showrunner task set-group <project> <task> [<group>] # omit the group to ungroup
 showrunner task delete <project> <task> --yes
