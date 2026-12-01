@@ -1418,7 +1418,7 @@ pub fn capture_output_plain(session_name: &str, lines: usize) -> Option<String> 
 }
 
 /// Press one key (`enter`, `esc`, `up`, `1`, …) in the session's agent.
-/// The web UI's `Enter`/`Escape` spellings are accepted too.
+/// `Enter`/`Escape` spellings are accepted too.
 pub fn send_key(session_name: &str, key: &str) -> Result<()> {
     let terminal = session_terminal_required(session_name)?;
     let key = match key.to_lowercase().as_str() {

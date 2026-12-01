@@ -1,4 +1,4 @@
-//! Non-TUI entry points: `serve` plus the commands an agent running inside a
+//! Non-TUI entry points: the commands an agent running inside a
 //! session uses to view and manage other tasks and sessions, and to ask another
 //! session a question.
 
@@ -15,7 +15,6 @@ use crate::cli_actions;
 use crate::config::{self, Config};
 use crate::ops;
 use crate::remote;
-use crate::server;
 use crate::session::{self, LiveSession, SessionStatus, TurnEnd};
 
 const HELP: &str = "\
@@ -23,8 +22,6 @@ showrunner — TUI for managing coding agent sessions
 
 Usage:
   showrunner                                    launch the TUI
-  showrunner serve [--bind <addr:port>]         serve the mobile web UI
-                                                    (default 127.0.0.1:7878)
   showrunner link                               keep the remote linked back to
                                                     this machine (the TUI does this)
 
@@ -131,7 +128,6 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
     }
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("serve") => Some(cmd_serve(rest)),
         Some("link") => Some(cmd_link(rest)),
         Some("list") => Some(cmd_list(rest)),
         Some("task") => Some(cmd_task(rest)),
@@ -299,18 +295,6 @@ pub(crate) fn parse_args(
     }
 
     Ok((positional, flags))
-}
-
-fn cmd_serve(args: &[String]) -> Result<()> {
-    let (positional, flags) = parse_args(args, &["bind"], &[])?;
-    if let Some(extra) = positional.first() {
-        bail!("unexpected argument '{extra}' (usage: serve [--bind addr:port])");
-    }
-    let bind = flags
-        .get("bind")
-        .cloned()
-        .unwrap_or_else(|| "127.0.0.1:7878".to_string());
-    server::run(&bind)
 }
 
 /// Canonical `<project>/<task>/<session>` ref for a session.
