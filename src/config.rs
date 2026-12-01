@@ -415,7 +415,7 @@ pub struct Project {
     )]
     pub setup_commands: Vec<String>,
     /// Command run by the "Run" action (e.g. "npm run dev"). Prompted for and
-    /// saved on first use; executed in a dedicated tmux session in the selected
+    /// saved on first use; executed in a dedicated terminal in the selected
     /// item's working directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_command: Option<String>,
@@ -728,6 +728,26 @@ pub struct Remote {
     pub wake_command: Option<String>,
 }
 
+/// Something run on a schedule (`showrunner routine`): a shell command, or
+/// a prompt started in a new adhoc session of `project` each time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routine {
+    pub name: String,
+    /// `every 5m`, `daily 09:00`, … (see `routines::Schedule`).
+    pub schedule: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// The agent a prompt runs in (default: `default_agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub paused: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Config {
     /// Diff review tool launched by the review action (default: hunk).
@@ -756,6 +776,8 @@ pub struct Config {
     pub machine_name: Option<String>,
     #[serde(default)]
     pub projects: Vec<Project>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routines: Vec<Routine>,
     /// Startup skills/commands to run before the initial prompt (e.g. ["/prime", "/caveman ultra"])
     #[serde(
         default,
@@ -765,8 +787,12 @@ pub struct Config {
     pub startup_skills: Vec<String>,
 }
 
-/// Root directory for all showrunner data: ~/.showrunner
+/// Root directory for all showrunner data: `~/.showrunner`, or
+/// `$SHOWRUNNER_HOME` (a separate setup, e.g. for testing).
 pub fn base_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SHOWRUNNER_HOME") {
+        return PathBuf::from(dir);
+    }
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("~"))
         .join(".showrunner")
@@ -782,10 +808,12 @@ fn legacy_base_dir() -> PathBuf {
 /// One-time migration of the data dir from ~/.claude-manager to ~/.showrunner,
 /// run at startup before anything touches `base_dir()`. Renames the directory,
 /// then heals what stored absolute paths into the old location: the git
-/// back-pointers of the worktrees living inside it, and `CM_WORKTREE_PATH` on
-/// live tmux sessions. A no-op when there is nothing to migrate or the new
-/// dir already exists.
+/// back-pointers of the worktrees living inside it. A no-op when there is
+/// nothing to migrate or the new dir already exists.
 pub fn migrate_legacy_base_dir() {
+    if std::env::var_os("SHOWRUNNER_HOME").is_some() {
+        return;
+    }
     let old = legacy_base_dir();
     let new = base_dir();
     if new.exists() || !old.exists() || fs::rename(&old, &new).is_err() {
@@ -813,39 +841,6 @@ pub fn migrate_legacy_base_dir() {
                     .arg("worktree")
                     .arg("repair")
                     .arg(wt.path())
-                    .output();
-            }
-        }
-    }
-
-    // Point live sessions' CM_WORKTREE_PATH at the new location.
-    let (old_s, new_s) = (old.to_string_lossy(), new.to_string_lossy());
-    if let Ok(out) = std::process::Command::new("tmux")
-        .args(["list-sessions", "-F", "#{session_name}"])
-        .output()
-    {
-        for session in String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|s| s.starts_with("cm__"))
-        {
-            let env = std::process::Command::new("tmux")
-                .args(["show-environment", "-t", session, "CM_WORKTREE_PATH"])
-                .output();
-            if let Ok(env) = env
-                && env.status.success()
-                && let Some((_, value)) =
-                    String::from_utf8_lossy(&env.stdout).trim().split_once('=')
-                && value.starts_with(old_s.as_ref())
-            {
-                let updated = value.replacen(old_s.as_ref(), new_s.as_ref(), 1);
-                let _ = std::process::Command::new("tmux")
-                    .args([
-                        "set-environment",
-                        "-t",
-                        session,
-                        "CM_WORKTREE_PATH",
-                        &updated,
-                    ])
                     .output();
             }
         }
@@ -882,8 +877,8 @@ pub fn save_theme(name: &str) {
 pub fn task_dir(project_name: &str, branch: &str) -> PathBuf {
     base_dir()
         .join("tasks")
-        .join(crate::tmux::sanitize(project_name))
-        .join(crate::tmux::sanitize(branch))
+        .join(crate::session::sanitize(project_name))
+        .join(crate::session::sanitize(branch))
 }
 
 /// Path to the cached PR URL file for a given project/branch.
@@ -902,7 +897,7 @@ pub fn pr_cache_path(project_name: &str, branch: &str) -> PathBuf {
     task_dir(project_name, branch).join("pr.json")
 }
 
-/// Metadata needed to recreate a tmux session after tmux dies.
+/// Metadata needed to recreate a session after its terminal is gone.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionRecord {
     pub project_name: String,
@@ -928,6 +923,14 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// Whether the record is one of this task's sessions. Records keep names
+    /// as they were given, so compare them sanitized, as session names are.
+    pub fn belongs_to(&self, project: &str, task: &str) -> bool {
+        use crate::session::sanitize;
+        sanitize(&self.project_name) == sanitize(project)
+            && sanitize(&self.task_name) == sanitize(task)
+    }
+
     pub fn agent_kind(&self) -> crate::agent::AgentKind {
         crate::agent::AgentKind::from_id(&self.agent).unwrap_or_default()
     }
@@ -938,7 +941,7 @@ pub fn sessions_path() -> PathBuf {
     base_dir().join("sessions.json")
 }
 
-/// Load all saved session records, keyed by tmux session name.
+/// Load all saved session records, keyed by session name.
 pub fn load_sessions() -> HashMap<String, SessionRecord> {
     let path = sessions_path();
     fs::read_to_string(&path)
@@ -958,37 +961,37 @@ fn save_sessions(sessions: &HashMap<String, SessionRecord>) -> Result<()> {
 }
 
 /// Add a session record and persist.
-pub fn add_session_record(tmux_name: &str, record: SessionRecord) {
+pub fn add_session_record(cm_name: &str, record: SessionRecord) {
     let _g = IO_LOCK.lock().unwrap();
     let mut sessions = load_sessions();
-    sessions.insert(tmux_name.to_string(), record);
+    sessions.insert(cm_name.to_string(), record);
     let _ = save_sessions(&sessions);
 }
 
-/// Remove a session record by tmux name and persist.
-pub fn remove_session_record(tmux_name: &str) {
+/// Remove a session record by session name and persist.
+pub fn remove_session_record(cm_name: &str) {
     let _g = IO_LOCK.lock().unwrap();
     let mut sessions = load_sessions();
-    if sessions.remove(tmux_name).is_some() {
+    if sessions.remove(cm_name).is_some() {
         let _ = save_sessions(&sessions);
     }
 }
 
 /// Set a session record's Remote Control flag and persist.
-pub fn set_session_record_remote_control(tmux_name: &str, on: bool) {
+pub fn set_session_record_remote_control(cm_name: &str, on: bool) {
     let _g = IO_LOCK.lock().unwrap();
     let mut sessions = load_sessions();
-    if let Some(record) = sessions.get_mut(tmux_name) {
+    if let Some(record) = sessions.get_mut(cm_name) {
         record.remote_control = on;
         let _ = save_sessions(&sessions);
     }
 }
 
 /// Set the Claude conversation a session record resumes and persist.
-pub fn set_session_record_claude_session_id(tmux_name: &str, id: &str) -> bool {
+pub fn set_session_record_claude_session_id(cm_name: &str, id: &str) -> bool {
     let _g = IO_LOCK.lock().unwrap();
     let mut sessions = load_sessions();
-    let Some(record) = sessions.get_mut(tmux_name) else {
+    let Some(record) = sessions.get_mut(cm_name) else {
         return false;
     };
     if record.claude_session_id.as_deref() != Some(id) {
@@ -1569,6 +1572,25 @@ mod tests {
         cfg.add_project("App".into(), "/tmp/app".into());
         cfg.add_project("App2".into(), "/tmp/app".into());
         assert_eq!(cfg.projects.len(), 1);
+    }
+
+    #[test]
+    fn session_records_belong_to_their_task_by_sanitized_names() {
+        let record = SessionRecord {
+            project_name: "web app".into(),
+            project_path: "/tmp/web".into(),
+            task_name: "Fix login flow".into(),
+            task_branch: "fix-login-flow".into(),
+            session_name: "main".into(),
+            use_worktree: true,
+            archived: false,
+            agent: "claude".into(),
+            remote_control: false,
+            claude_session_id: None,
+        };
+        assert!(record.belongs_to("web app", "Fix login flow"));
+        assert!(record.belongs_to("web-app", "Fix-login-flow"));
+        assert!(!record.belongs_to("web app", "Fix login"));
     }
 
     #[test]

@@ -19,7 +19,7 @@ Sessions are addressed as `<project>/<task>/<session>`:
 - `myapp/adhoc/scratch` — an ad-hoc session (no task, runs in the project dir)
 - `myapp/fix-auth` — shorthand for that task's `main` session
 
-Raw tmux names (`cm__myapp__fix-auth__main`) also work. Always take refs from `list` rather than
+Raw session names (`cm__myapp__fix-auth__main`) also work. Always take refs from `list` rather than
 guessing — project and task names are sanitized in refs (spaces and symbols become `-`).
 
 ## Remote host
@@ -120,6 +120,21 @@ showrunner session create <project> <task> [--prompt "<initial task>"] [--no-wor
   knowledge of your conversation. State the goal, the relevant paths, and what "done" looks like.
 - New sessions start immediately in the background. Poll them with `list`, read them with `output`,
   or ask them with `ask`.
+
+## Routines
+
+Commands, or prompts each started in a new adhoc session of a project, run on a schedule. Set one
+up when the user asks for something recurring:
+
+```
+showrunner routine add "<name>" "<schedule>" --command "<shell command>"
+showrunner routine add "<name>" "<schedule>" --project <project> --prompt "<text>" [--agent <id>]
+showrunner routine list                      # schedules, last and next runs
+showrunner routine edit|pause|resume|run <name> ...   # `routine delete <name> --yes` removes one
+```
+
+Schedules: `every 5m` (m, h or d), `daily 09:00`, `weekdays 09:00`, `weekends 10:00`, `mon,thu 09:00`.
+A prompt routine's sessions start without you: make the prompt self-contained, like `--prompt` above.
 
 ## Deleting
 
