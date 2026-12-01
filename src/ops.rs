@@ -150,6 +150,85 @@ pub fn create_task(
     Ok((branch, cm_name))
 }
 
+pub struct PrTask {
+    pub branch: String,
+    pub base: Option<String>,
+    pub linear: Option<String>,
+}
+
+/// What a task to review or continue a PR takes from it: its branch, its base
+/// unless that is the default one, and the Linear issue it mentions (a URL in
+/// its body, or an id like ENG-123 in its branch, title or body that Linear
+/// knows). `pr` is anything `gh pr view` takes.
+pub fn pr_task(project_path: &str, pr: &str) -> Result<PrTask> {
+    let output = std::process::Command::new("gh")
+        .args([
+            "pr",
+            "view",
+            pr,
+            "--json",
+            "headRefName,baseRefName,isCrossRepository,title,body",
+        ])
+        .current_dir(project_path)
+        .output()?;
+    if !output.status.success() {
+        bail!(
+            "no PR {pr}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let pr_json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    if pr_json["isCrossRepository"].as_bool() == Some(true) {
+        bail!("PR {pr} comes from a fork; its branch isn't on origin");
+    }
+    let text = |key: &str| pr_json[key].as_str().unwrap_or_default().to_string();
+    let (branch, title, body) = (text("headRefName"), text("title"), text("body"));
+    let base = pr_json["baseRefName"]
+        .as_str()
+        .filter(|b| !matches!(*b, "main" | "master") && session::branch_exists(project_path, b))
+        .map(str::to_string);
+    let linear = linear_issue_urls(&body).into_iter().next().or_else(|| {
+        linear_ids(&format!("{branch} {title} {body}"))
+            .iter()
+            .take(3)
+            .find_map(|id| linear_issue(id).ok().map(|issue| issue.url))
+    });
+    Ok(PrTask {
+        branch,
+        base,
+        linear,
+    })
+}
+
+fn linear_issue_urls(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || "()[]<>\"'".contains(c))
+        .filter(|w| w.starts_with("https://linear.app/") && w.contains("/issue/"))
+        .map(|w| w.trim_end_matches(['/', '.', ',']).to_string())
+        .collect()
+}
+
+/// Words shaped like Linear ids (`ENG-123`, or the start of `eng-123-fix-x`),
+/// uppercased, first seen first.
+fn linear_ids(text: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for word in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        let mut parts = word.split('-');
+        let (Some(team), Some(number)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let id = format!("{team}-{number}").to_ascii_uppercase();
+        if (2..=10).contains(&team.len())
+            && team.chars().all(|c| c.is_ascii_alphabetic())
+            && !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
 /// Create an additional session on an existing task, numbered like the TUI does.
 pub fn create_session(
     cfg: &Config,
@@ -1159,7 +1238,21 @@ pub fn run_target_session(project: &Project, live: &session::LiveSession) -> Run
 
 #[cfg(test)]
 mod tests {
-    use super::is_main_session_name;
+    use super::{is_main_session_name, linear_ids, linear_issue_urls};
+
+    #[test]
+    fn linear_references_come_from_urls_and_id_shaped_words() {
+        assert_eq!(
+            linear_issue_urls(
+                "Fixes [ENG-1](https://linear.app/acme/issue/ENG-1/x). See https://linear.app/acme/team"
+            ),
+            ["https://linear.app/acme/issue/ENG-1/x"]
+        );
+        assert_eq!(
+            linear_ids("feature/eng-4570-ecr-tags ENG-4570: ECR, UTF-8 and v2-beta"),
+            ["ENG-4570", "UTF-8"]
+        );
+    }
 
     #[test]
     fn only_a_tasks_main_session_is_main() {

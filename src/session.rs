@@ -449,6 +449,32 @@ pub fn fetch_pull_all(project_path: &str) -> Result<String> {
 
 /// Pull the latest base branch (default "main") and create a task branch from it.
 pub fn create_task_branch(project_path: &str, branch_name: &str, base: Option<&str>) -> Result<()> {
+    // A branch someone already pushed (a PR's) is taken as it is on origin.
+    let pushed = Command::new("git")
+        .args(["-C", project_path, "fetch", "origin", branch_name])
+        .output()?
+        .status
+        .success();
+    if pushed {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                project_path,
+                "branch",
+                "--track",
+                branch_name,
+                &format!("origin/{branch_name}"),
+            ])
+            .output()?;
+        if !output.status.success() {
+            bail!(
+                "Failed to create branch {branch_name} from origin: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        return Ok(());
+    }
+
     let base = base.unwrap_or("main");
     // Try to fetch the latest base from origin
     let _ = Command::new("git")
@@ -1392,7 +1418,7 @@ pub fn capture_output_plain(session_name: &str, lines: usize) -> Option<String> 
 }
 
 /// Press one key (`enter`, `esc`, `up`, `1`, …) in the session's agent.
-/// The web UI's `Enter`/`Escape` spellings are accepted too.
+/// `Enter`/`Escape` spellings are accepted too.
 pub fn send_key(session_name: &str, key: &str) -> Result<()> {
     let terminal = session_terminal_required(session_name)?;
     let key = match key.to_lowercase().as_str() {

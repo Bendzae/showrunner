@@ -14,6 +14,7 @@ Showrunner runs agent sessions in the background in [herdr-core](https://github.
 
 - **Cargo** (Rust 1.85+) — [install via rustup](https://rustup.rs/)
 - **herdr-core** (`hc`) — the terminal runtime sessions run in; see [herdr-core](https://github.com/herdrdev/herdr-core) for install. Its terminals survive hc restarts and updates, and show up in the Herdr app
+- **Herdr app** (`herdr-app`, recommended) — the frontend: Showrunner's sidebar, panels and menus run as Herdr mods ([herdr.dev](https://herdr.dev), see [In the Herdr app](#in-the-herdr-app))
 - **An agent CLI** on your PATH — **Claude Code** (`claude`, the default), **Codex CLI** (`codex`) and/or **Pi** (`pi`) — see [Agent harnesses](#agent-harnesses)
 - **git** — for worktree and branch management
 - **gh** (optional) — GitHub CLI, for PR creation features
@@ -276,7 +277,7 @@ Most of these fields are set for you through the TUI (`run_command` on first Run
 
 #### Task groups and ordering
 
-Projects and tasks are listed in the order they appear in the config. `K` / `J` move the selected task up / down within its project, or the selected project up / down in the list — local and remote projects alike, so a remote project can sit right under its local counterpart (the change is saved to the config, so the CLI and web UI see the same order). Members of a [stack](#stacked-prs) move together as one unit.
+Projects and tasks are listed in the order they appear in the config. `K` / `J` move the selected task up / down within its project, or the selected project up / down in the list — local and remote projects alike, so a remote project can sit right under its local counterpart (the change is saved to the config, so the CLI and Herdr see the same order). Members of a [stack](#stacked-prs) move together as one unit.
 
 Tasks can also be grouped by hand: `g` on a task opens a fuzzy picker over the project's existing groups (typing a name that matches none offers to create it; `(no group)` removes the task from its group), and every task in a project sharing that name is listed under a collapsible group header, its members marked with a `┆` rail. A grouped task moves within its group; selecting the header moves the whole group, and its context menu adds a task straight into the group, renames it or dissolves it. The group is stored as `group = "..."` on each `[[projects.tasks]]` entry and shows up as `group=...` in `showrunner list` (a `group` field in `--json`); from the CLI, `task create --group` and `task set-group` set it.
 
@@ -372,30 +373,13 @@ What works differently there:
 
 `showrunner herdr install` adds `Ctrl-/`, `Ctrl-'`, `Ctrl-;` and `Cmd-K` to `keys.json` (skip with `--no-keys`); Herdr stops updating the defaults of a `keys.json` once it's edited. Run it again after updating showrunner.
 
-## Mobile web UI (`serve`)
-
-`showrunner serve` starts an HTTP server with a phone-friendly web UI for managing sessions remotely — view session statuses, read live output, send messages and keys (permission prompts included), review diffs, and create projects, tasks, sessions and adhoc sessions, delete tasks, or kill sessions.
-
-```sh
-showrunner serve                          # default 127.0.0.1:7878
-showrunner serve --bind 0.0.0.0:7878     # bind another interface
-```
-
-The server has no authentication — keep it on localhost and expose it through your tailnet:
-
-```sh
-tailscale serve --bg 7878
-```
-
-This gives you a valid-HTTPS URL reachable only from your own devices. Open it on your phone and use "Add to Home Screen" to install it as an app.
-
 ## CLI
 
-Besides the TUI and `serve`, the binary exposes the same task/session operations as commands. They act on the shared state in `~/.showrunner/`, so a running TUI picks the changes up on its next refresh. Agents running inside a session use these to manage each other (see [Agent skills](#agent-skills)), and they're handy from any shell.
+Besides the TUI, the binary exposes the same task/session operations as commands. They act on the shared state in `~/.showrunner/`, so a running TUI picks the changes up on its next refresh. Agents running inside a session use these to manage each other (see [Agent skills](#agent-skills)), and they're handy from any shell.
 
 ```sh
 showrunner list [--json] [--project <name>] [--stats]   # projects, tasks, live sessions + status (--stats: diffs, branches, PRs)
-showrunner task create <project> <name> [--branch <b>] [--base <b>] [--group <g>] [--prompt <text>] [--agent claude|codex|pi]
+showrunner task create <project> <name> [--branch <b>] [--base <b>] [--pr <url|number>] [--group <g>] [--prompt <text>] [--agent claude|codex|pi]
 showrunner task set-base <project> <task> <branch>   # 'main' resets to the default
 showrunner task set-group <project> <task> [<group>] # omit the group to ungroup
 showrunner task delete <project> <task> --yes

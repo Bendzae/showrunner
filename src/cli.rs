@@ -1,4 +1,4 @@
-//! Non-TUI entry points: `serve` plus the commands an agent running inside a
+//! Non-TUI entry points: the commands an agent running inside a
 //! session uses to view and manage other tasks and sessions, and to ask another
 //! session a question.
 
@@ -15,7 +15,6 @@ use crate::cli_actions;
 use crate::config::{self, Config};
 use crate::ops;
 use crate::remote;
-use crate::server;
 use crate::session::{self, LiveSession, SessionStatus, TurnEnd};
 
 const HELP: &str = "\
@@ -23,8 +22,6 @@ showrunner — TUI for managing coding agent sessions
 
 Usage:
   showrunner                                    launch the TUI
-  showrunner serve [--bind <addr:port>]         serve the mobile web UI
-                                                    (default 127.0.0.1:7878)
   showrunner link                               keep the remote linked back to
                                                     this machine (the TUI does this)
 
@@ -34,6 +31,8 @@ Managing tasks and sessions (usable from inside a session):
                                            [--group <g>] [--prompt <text>]
                                            [--agent claude|codex|pi]
                                            [--linear <url|id>]
+                                           [--pr <url|number>]  (on that PR's branch,
+                                            linking the Linear issue it names)
   showrunner task set-base <project> <task> <branch>   ('main' resets)
   showrunner task set-group <project> <task> [<group>]  (omit to ungroup)
   showrunner task set-linear <project> <task> [<url|id>] (omit to unlink;
@@ -129,7 +128,6 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
     }
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("serve") => Some(cmd_serve(rest)),
         Some("link") => Some(cmd_link(rest)),
         Some("list") => Some(cmd_list(rest)),
         Some("task") => Some(cmd_task(rest)),
@@ -297,18 +295,6 @@ pub(crate) fn parse_args(
     }
 
     Ok((positional, flags))
-}
-
-fn cmd_serve(args: &[String]) -> Result<()> {
-    let (positional, flags) = parse_args(args, &["bind"], &[])?;
-    if let Some(extra) = positional.first() {
-        bail!("unexpected argument '{extra}' (usage: serve [--bind addr:port])");
-    }
-    let bind = flags
-        .get("bind")
-        .cloned()
-        .unwrap_or_else(|| "127.0.0.1:7878".to_string());
-    server::run(&bind)
 }
 
 /// Canonical `<project>/<task>/<session>` ref for a session.
@@ -747,18 +733,32 @@ fn cmd_task(args: &[String]) -> Result<()> {
 fn cmd_task_create(args: &[String]) -> Result<()> {
     let (positional, flags) = parse_args(
         args,
-        &["branch", "base", "group", "prompt", "agent", "linear"],
+        &["branch", "base", "group", "prompt", "agent", "linear", "pr"],
         &[],
     )?;
     let [project_name, task_name] = positional.as_slice() else {
         bail!(
-            "usage: task create <project> <name> [--branch <b>] [--base <b>] [--group <g>] \
-             [--prompt <text>] [--agent <id>] [--linear <url|id>]"
+            "usage: task create <project> <name> [--branch <b> [--base <b>] | --pr <url|number>] \
+             [--group <g>] [--prompt <text>] [--agent <id>] [--linear <url|id>]"
         );
     };
 
     let cfg = Config::load()?;
     let project = ops::find_project(&cfg, project_name)?;
+    let mut flags = flags;
+    if let Some(pr) = flags.remove("pr") {
+        if flags.contains_key("branch") || flags.contains_key("base") {
+            bail!("--pr sets the branch and base itself; leave out --branch and --base");
+        }
+        let pr = ops::pr_task(&project.path, &pr)?;
+        flags.insert("branch".into(), pr.branch);
+        if let Some(base) = pr.base {
+            flags.insert("base".into(), base);
+        }
+        if let Some(linear) = pr.linear.filter(|_| !flags.contains_key("linear")) {
+            flags.insert("linear".into(), linear);
+        }
+    }
     let agent = ops::resolve_agent(&cfg, flags.get("agent").map(String::as_str))?;
     let linear = flags
         .get("linear")
