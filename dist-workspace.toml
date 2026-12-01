@@ -17,3 +17,6 @@ publish-jobs = ["homebrew"]
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
 # Trigger releases via workflow_dispatch (tag is created by the workflow on success)
 dispatch-releases = true
+
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
