@@ -8,6 +8,7 @@ import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { shared, theme, layout, notify, run, nextCommand, settings } from "herdr";
 import { sr, clean, openUrl, reveal, liveSessions } from "./lib.js";
 import { ICON, keycap } from "./ui.js";
+import { todosHidden } from "./todos.js";
 
 export const PANELS = [
   { id: "files", label: "Files", key: "f", icon: "mods/files/file.svg" },
@@ -55,7 +56,8 @@ export function togglePanel(view) {
 export function panelEntries() {
   const shown = shownPanel();
   const entries = PANELS.map((p) => ({ key: p.key, label: p.id === "pr" ? "Pull request" : p.label, icon: p.icon, action: `panel:${p.id}`, on: p.id === shown }));
-  return shown ? [...entries, { key: "h", label: "Hide the panel", action: "panel:" }] : entries;
+  const todos = { key: "T", label: todosHidden() ? "Show the todo list" : "Hide the todo list", icon: ICON("check"), action: "todos" };
+  return shown ? [...entries, { key: "h", label: "Hide the panel", action: "panel:" }, todos] : [...entries, todos];
 }
 
 // The showrunner panels' buttons, in the tab bar's Files/Changes style.

@@ -17,6 +17,7 @@ mod routines;
 pub mod session;
 pub mod theme;
 pub mod ui;
+mod user_todos;
 pub mod worker;
 
 pub use entry::run;

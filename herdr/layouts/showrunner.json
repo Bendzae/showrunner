@@ -46,6 +46,21 @@
           }
         },
         {
+          "id": "todos",
+          "type": "block",
+          "size": {
+            "px": 240
+          },
+          "min": 90,
+          "max": 640,
+          "content": {
+            "mod": "showrunner",
+            "props": {
+              "view": "todos"
+            }
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "size": {

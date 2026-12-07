@@ -8,6 +8,7 @@ import { menuItems, enqueue, show } from "./lib.js";
 import { FORMS, PICKERS, agentChoices, loadKnownAgents, toBranch } from "./actions.js";
 import { icon, keycap, statusGlyph } from "./ui.js";
 import { showPanel, panelFocus } from "./panels.js";
+import { toggleTodos } from "./todos.js";
 
 // Closing gives the keyboard back to the tree, then has it run `jobs` (which
 // may move the keyboard on). Queued first: a closed popup changes nothing.
@@ -46,6 +47,10 @@ export class Menu {
 
   choose(entry) {
     if (!entry) return;
+    if (entry.action === "todos") {
+      toggleTodos();
+      return this.close();
+    }
     if (entry.action.startsWith("panel:")) {
       const view = entry.action.slice(6);
       if (!view) {

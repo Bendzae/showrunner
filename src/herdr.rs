@@ -27,6 +27,7 @@ const FILES: &[(&str, &str)] = files![
     "mods/showrunner/overlays.js",
     "mods/showrunner/ui.js",
     "mods/showrunner/panels.js",
+    "mods/showrunner/todos.js",
     "mods/showrunner/icons/archive.svg",
     "mods/showrunner/icons/activity.svg",
     "mods/showrunner/icons/check.svg",

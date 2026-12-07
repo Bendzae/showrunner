@@ -76,6 +76,9 @@ What the TUI's menus do:
                                                 review here, then send the comments
   showrunner ideas list|add|start|done|edit|remove|sent [...] [--for <session>] [--json]
                                                 the task's idea queue (default: this session's)
+  showrunner user-todo list|show|add|update|done|wontdo|note|reopen [...] [--json]
+                                                the person's todo list, across all sessions
+                                                    (`user-todo help` for its flags)
   showrunner herdr install [--home <dir>] [--bin <path>] [--no-keys]
                                                 the Herdr app's Showrunner layout
 
@@ -146,6 +149,7 @@ pub fn dispatch(args: &[String]) -> Option<Result<()>> {
         Some("herdr") => Some(cli_actions::cmd_herdr(rest)),
         Some("ideas") => Some(cli_actions::cmd_ideas(rest)),
         Some("routine") => Some(crate::routines::cmd_routine(rest)),
+        Some("user-todo") => Some(crate::user_todos::cmd_user_todo(rest)),
         Some("--help" | "-h" | "help") => {
             print!("{HELP}");
             Some(Ok(()))

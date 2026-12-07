@@ -1926,6 +1926,8 @@ fn build_base_system_prompt(
     prompt.push_str(&format!(
         "\n- The person may queue ideas for this task in the Herdr app's Ideas panel: see\n  \
          the `idea-queue` skill when they mention their ideas or the queue\n\
+         - When you need the person to do something themselves (decide, approve, log in,\n  \
+         review, run a prod command), add it to their todo list: see the `user-todos` skill\n\
          - You run in a herdr-core terminal shown in the Herdr app. Start long-running\n  \
          commands the person may want to watch (dev servers, watchers, long test runs)\n  \
          in a terminal beside you instead of in the background:\n  \
@@ -1988,6 +1990,8 @@ const PLUGIN_SKILL_COMMIT_PUSH_TASK: &str =
     include_str!("../showrunner-plugin/skills/commit-push-task/SKILL.md");
 const PLUGIN_SKILL_IDEA_QUEUE: &str =
     include_str!("../showrunner-plugin/skills/idea-queue/SKILL.md");
+const PLUGIN_SKILL_USER_TODOS: &str =
+    include_str!("../showrunner-plugin/skills/user-todos/SKILL.md");
 const PLUGIN_SKILL_MANAGE_SESSIONS: &str =
     include_str!("../showrunner-plugin/skills/manage-sessions/SKILL.md");
 
@@ -2021,6 +2025,7 @@ fn install_agents_dir_skills(work_dir: &str) {
         ("commit-push-task", PLUGIN_SKILL_COMMIT_PUSH_TASK),
         ("manage-sessions", PLUGIN_SKILL_MANAGE_SESSIONS),
         ("idea-queue", PLUGIN_SKILL_IDEA_QUEUE),
+        ("user-todos", PLUGIN_SKILL_USER_TODOS),
     ] {
         let dir = skills_dir.join(name);
         let _ = fs::create_dir_all(&dir);
@@ -2035,6 +2040,7 @@ fn install_agents_dir_skills(work_dir: &str) {
             ".agents/skills/commit-push-task/",
             ".agents/skills/manage-sessions/",
             ".agents/skills/idea-queue/",
+            ".agents/skills/user-todos/",
             ".agents/skills/hc/",
             ".agents/skills/herdr-app/",
         ],
@@ -2078,6 +2084,14 @@ fn install_showrunner_plugin(work_dir: &str) {
             .join("idea-queue")
             .join("SKILL.md"),
         PLUGIN_SKILL_IDEA_QUEUE,
+    );
+    let _ = fs::create_dir_all(plugin_dir.join("skills").join("user-todos"));
+    let _ = fs::write(
+        plugin_dir
+            .join("skills")
+            .join("user-todos")
+            .join("SKILL.md"),
+        PLUGIN_SKILL_USER_TODOS,
     );
 
     let _ = fs::write(

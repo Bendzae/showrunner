@@ -11,6 +11,7 @@ import { spaces, focused, run, theme, settings, shared, setShared, nextCommand, 
 import { sr, act, clean, loadConfig, liveSessions, liveRuns, schedulerAddress, tabAddress, guessedStatus, worst, menuItems, show, runAct, qualify, bare, machineOf, hcMachines, reconnectMachine } from "./lib.js";
 import { perform, openMenu, form } from "./actions.js";
 import { togglePanel, showPanel, panelEntries } from "./panels.js";
+import { toggleTodos } from "./todos.js";
 import { icon, programIcon, statusGlyph, prColor, diffBadge, activityBadge, avatar, avatarColor, linearId, prSummary } from "./ui.js";
 
 const H = { coordinator: 34, routines: 30, routine: 26, machine: 34, project: 34, group: 26, task: 28, session: 26, stopped: 26, "adhoc-group": 26, adhoc: 26, "other-head": 32, space: 28, hint: 30 };
@@ -891,6 +892,7 @@ export class Tree {
       case "J": if (row) this.reorder(row, false); break;
       case "t": this.cycleTheme(); break;
       case "i": togglePanel("ideas"); break;
+      case "T": toggleTodos(); break;
       case "q": case "escape":
         if (this.filtering) { this.closeFilter(); break; }
         this.leave();
