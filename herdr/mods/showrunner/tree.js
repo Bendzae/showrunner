@@ -14,7 +14,7 @@ import { togglePanel, showPanel, panelEntries } from "./panels.js";
 import { toggleTodos, openTodoSwitcher } from "./todos.js";
 import { icon, programIcon, statusGlyph, prColor, diffBadge, activityBadge, avatar, avatarColor, linearId, prSummary } from "./ui.js";
 
-const H = { coordinator: 34, routines: 30, routine: 26, machine: 34, project: 34, group: 26, task: 28, session: 26, stopped: 26, "adhoc-group": 26, adhoc: 26, "other-head": 32, space: 28, hint: 30 };
+const H = { coordinator: 34, routines: 30, routine: 26, machine: 34, "project-group": 30, project: 34, group: 26, task: 28, session: 26, stopped: 26, "adhoc-group": 26, adhoc: 26, "other-head": 32, space: 28, hint: 30 };
 const HOT_SECONDS = 2 * 3600;
 const HEADER = 31;
 // How long a machine without showrunner is left alone before it's asked again.
@@ -31,7 +31,7 @@ function clock(seconds, due) {
 
 // What a row's item knows about its project.
 function projectInfo(p, data, machine) {
-  return { name: p.name, path: p.path, run_command: p.run_command, space: p.space, run: p.run, agent: data?.default_agent ?? "claude", machine };
+  return { name: p.name, path: p.path, group: p.group, run_command: p.run_command, space: p.space, run: p.run, agent: data?.default_agent ?? "claude", machine };
 }
 
 // A routine's session by when it started ("<routine>-1113-0900" → "13 Nov 09:00").
@@ -116,6 +116,8 @@ export class Tree {
     this.guessed = {};
     // Folded unless opened: projects, groups, tasks and adhoc start closed.
     this.expanded = new Set(JSON.parse(localStorage.getItem("expanded") ?? "[]"));
+    // Project groups start closed on every start: opened ones aren't kept.
+    this.openProjectGroups = new Set();
     // Machine sections are open unless folded.
     this.foldedMachines = new Set(JSON.parse(localStorage.getItem("folded-machines") ?? "[]"));
     this.archived = false;
@@ -418,12 +420,17 @@ export class Tree {
   }
 
   toggle(key) {
+    if (key.startsWith("pg:")) {
+      const set = this.openProjectGroups;
+      return set.has(key) ? set.delete(key) : set.add(key);
+    }
     const [set, item] = key.startsWith("m:") ? [this.foldedMachines, "folded-machines"] : [this.expanded, "expanded"];
     set.has(key) ? set.delete(key) : set.add(key);
     localStorage.setItem(item, JSON.stringify([...set]));
   }
 
   isOpen(key) {
+    if (key.startsWith("pg:")) return this.openProjectGroups.has(key);
     return key.startsWith("m:") ? !this.foldedMachines.has(key) : this.expanded.has(key);
   }
 
@@ -542,6 +549,8 @@ export class Tree {
         if (offline) continue;
         section = [mkey];
       }
+      // Projects come grouped: a group's members follow each other.
+      let projectGroup = null;
       for (const p of src.data?.projects ?? []) {
         // The project's key: other machines may have one with the same name.
         const K = qualify(M, p.name);
@@ -626,7 +635,17 @@ export class Tree {
           this.names[t.run] = "▶ run";
         }
         if (!projectHit && !projectRows.length) continue;
-        rows.push({ key: pkey, kind: "project", depth: 0, parents: section, folded: !open(pkey), branch: this.stats.projects[K]?.branch,
+        // Members stay at the projects' depth: a group doesn't indent them.
+        const pgkey = p.group ? `pg:${M ?? ""}/${p.group}` : null;
+        if (pgkey && projectGroup?.key !== pgkey) {
+          projectGroup = { key: pgkey, kind: "project-group", depth: 0, parents: section, label: p.group, count: 0, folded: !open(pgkey),
+            item: { kind: "project-group", projectGroup: p.group, machine: M } };
+          rows.push(projectGroup);
+        }
+        if (pgkey) projectGroup.count += 1;
+        const above = pgkey ? [...section, pgkey] : section;
+        for (const r of projectRows) r.parents = [...above, ...r.parents.slice(section.length)];
+        rows.push({ key: pkey, kind: "project", depth: 0, parents: above, folded: !open(pkey), count: tasks.length, branch: this.stats.projects[K]?.branch,
           item: { kind: "project", project: P, space: p.space, run: p.run, counts: { tasks: (p.tasks ?? []).length, sessions: sessionsTotal }, machine: M } });
         rows.push(...projectRows);
       }
@@ -772,6 +791,7 @@ export class Tree {
         // Out of reach: Enter reconnects (its section has nothing to open).
         if (row.lost && cx) return this.reconnect(item.machine, cx);
         return this.toggle(row.key);
+      case "project-group":
       case "project":
       case "group":
         return this.toggle(row.key);
@@ -826,7 +846,7 @@ export class Tree {
 
   menu(row, at) {
     if (!row?.item || row.kind === "space") return;
-    const item = { ...row.item, groups: this.groupsOf(row.item.project?.name, row.item.machine) };
+    const item = { ...row.item, groups: this.groupsOf(row.item.project?.name, row.item.machine), projectGroups: this.projectGroupsOf(row.item.machine) };
     if (!menuItems(item).length) return;
     openMenu(item, at ?? this.anchor(row));
   }
@@ -835,6 +855,11 @@ export class Tree {
     const data = machine ? this.remote[machine]?.data : this.data;
     const p = data?.projects?.find((x) => x.name === project);
     return [...new Set((p?.tasks ?? []).map((t) => t.group).filter(Boolean))].sort();
+  }
+
+  projectGroupsOf(machine) {
+    const data = machine ? this.remote[machine]?.data : this.data;
+    return [...new Set((data?.projects ?? []).map((p) => p.group).filter(Boolean))].sort();
   }
 
   // Beside the selected row, for a menu opened from the keyboard.
@@ -848,9 +873,10 @@ export class Tree {
   // Move a project, group or task up or down, as K / J do.
   reorder(row, up) {
     const dir = up ? "up" : "down";
-    const { project, task, group } = row.item ?? {};
+    const { project, task, group, projectGroup } = row.item ?? {};
     let args;
-    if (row.kind === "project") args = ["project", "move", project.name, dir];
+    if (row.kind === "project-group") args = ["project", "move-group", projectGroup, dir];
+    else if (row.kind === "project") args = ["project", "move", project.name, dir];
     else if (row.kind === "group") args = ["group", "move", project.name, group, dir, ...(this.archived ? ["--archived"] : [])];
     else if (row.kind === "task") args = ["task", "move", project.name, task.name, dir];
     else return;
@@ -875,7 +901,7 @@ export class Tree {
       case "k": case "up": this.move(rows, -1); break;
       case "enter": if (row) this.activate(row, cx); break;
       case " ": case "space":
-        if (row && ["machine", "routines", "routine", "project", "group", "task", "adhoc-group"].includes(row.kind)) this.toggle(row.key);
+        if (row && ["machine", "routines", "routine", "project-group", "project", "group", "task", "adhoc-group"].includes(row.kind)) this.toggle(row.key);
         break;
       case "a": this.menu(row); break;
       // On the selected row's machine.
@@ -903,11 +929,13 @@ export class Tree {
     return true;
   }
 
-  // Projects, groups, tasks and adhoc fold; machine sections stay as they
-  // are, so the projects show. The selection goes up to its project.
+  // Project groups, projects, groups, tasks and adhoc fold; machine sections
+  // stay as they are. The selection goes up to its project, or its project's
+  // group.
   collapseAll() {
     const row = this.allRows?.find((r) => r.key === this.sel);
-    const project = row?.parents?.find((k) => k.startsWith("p:"));
+    const project = row?.parents?.find((k) => k.startsWith("pg:")) ?? row?.parents?.find((k) => k.startsWith("p:"));
+    this.openProjectGroups.clear();
     this.expanded.clear();
     localStorage.setItem("expanded", "[]");
     this.scroll = 0;
@@ -1035,7 +1063,7 @@ export class Tree {
     const item = row?.item;
     let summary = null;
     if (item && row.kind !== "space") {
-      const crumbs = item.kind === "routines" || item.kind === "routine" ? ["Routines", item.routine?.name].filter(Boolean) : [item.kind === "machine" ? item.label : item.machine, item.project?.name, item.task?.name ?? (item.kind === "adhoc" || item.kind === "adhoc-group" ? "adhoc" : null), item.group && !item.task ? item.group : null, item.session?.name].filter(Boolean);
+      const crumbs = item.kind === "routines" || item.kind === "routine" ? ["Routines", item.routine?.name].filter(Boolean) : [item.kind === "machine" ? item.label : item.machine, item.projectGroup, item.project?.name, item.task?.name ?? (item.kind === "adhoc" || item.kind === "adhoc-group" ? "adhoc" : null), item.group && !item.task ? item.group : null, item.session?.name].filter(Boolean);
       const stats = item.session ? this.stats.sessions[item.session.cm_name] : null;
       summary = {
         crumbs,
@@ -1213,8 +1241,18 @@ export class Tree {
           .when(Boolean(runMark(r.item.run)), (el) => el.child(runMark(r.item.run)))
           .when(Boolean(r.branch) && r.branch !== "main" && r.branch !== "master", (el) =>
             el.child(h_flex().flex_shrink(1).min_w(0).gap(3).items_center().text_size(11).text_color(t.dim)
-              .child(icon("git-branch", 11)).child(div().truncate().child(r.branch))));
+              .child(icon("git-branch", 11)).child(div().truncate().child(r.branch))))
+          .when(r.folded && r.count > 0, (el) => el.child(countBox(r.count, "task")));
       }
+      case "project-group":
+        return base.mt(4).pl(4)
+          .child(chevron(r.folded))
+          .child(icon("folder", 14, t.muted))
+          .child(div().id(`sr-name-${r.key}`).flex_shrink(1).min_w(0).truncate().font_semibold().text_color(t.muted).tooltip(r.label).child(r.label))
+          .when(Boolean(hidden?.hot), (el) => el.child(fire))
+          .child(div().flex_1())
+          .when(Boolean(activityBadge(t, hidden)), (el) => el.child(activityBadge(t, hidden)))
+          .when(r.folded, (el) => el.child(countBox(r.count, "project")));
       case "group":
         return base
           .child(chevron(r.folded))

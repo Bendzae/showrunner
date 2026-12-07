@@ -419,6 +419,10 @@ pub struct Project {
     /// item's working directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_command: Option<String>,
+    /// Manual group: projects sharing a group name are listed together under
+    /// a collapsible group header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Project {
@@ -1108,6 +1112,7 @@ impl Config {
                 copy_patterns: vec![],
                 setup_commands: vec![],
                 run_command: None,
+                group: None,
             });
         }
     }
@@ -1269,24 +1274,107 @@ impl Config {
         self.projects.retain(|p| p.path != path);
     }
 
-    /// Swap the project at `path` with its neighbour above or below. The list
-    /// order is the display order, so local and remote projects can be
-    /// interleaved as the user likes.
+    /// Project indices in display order, as blocks: a group's members
+    /// gathered at its first member's slot, each ungrouped project a block of
+    /// its own.
+    fn project_blocks(&self) -> Vec<Vec<usize>> {
+        let mut blocks: Vec<Vec<usize>> = Vec::new();
+        let mut group_block: HashMap<&str, usize> = HashMap::new();
+        for (i, project) in self.projects.iter().enumerate() {
+            match project.group.as_deref() {
+                Some(group) => match group_block.get(group) {
+                    Some(&b) => blocks[b].push(i),
+                    None => {
+                        group_block.insert(group, blocks.len());
+                        blocks.push(vec![i]);
+                    }
+                },
+                None => blocks.push(vec![i]),
+            }
+        }
+        blocks
+    }
+
+    /// Projects in display order: group members together, the rest in config
+    /// order.
+    pub fn projects_ordered(&self) -> Vec<&Project> {
+        self.project_blocks()
+            .into_iter()
+            .flatten()
+            .map(|i| &self.projects[i])
+            .collect()
+    }
+
+    fn reorder_projects(&mut self, blocks: &[Vec<usize>]) {
+        let mut slots: Vec<Option<Project>> = std::mem::take(&mut self.projects)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.projects = blocks
+            .iter()
+            .flatten()
+            .map(|&i| slots[i].take().expect("every project appears once"))
+            .collect();
+    }
+
+    /// Move the project at `path` one step up or down in display order. A
+    /// grouped project moves within its group; an ungrouped one moves past
+    /// whole groups. Local and remote projects can be interleaved as the user
+    /// likes.
     pub fn move_project(&mut self, path: &str, up: bool) -> bool {
         let Some(idx) = self.projects.iter().position(|p| p.path == path) else {
             return false;
         };
-        let target = if up {
-            idx.checked_sub(1)
+        let mut blocks = self.project_blocks();
+        let bi = blocks
+            .iter()
+            .position(|b| b.contains(&idx))
+            .expect("every project is in a block");
+        let moved = if self.projects[idx].group.is_some() {
+            let block = &mut blocks[bi];
+            let i = block.iter().position(|&x| x == idx).unwrap();
+            move_element(block, i, up, |_| true)
         } else {
-            (idx + 1 < self.projects.len()).then_some(idx + 1)
+            move_element(&mut blocks, bi, up, |_| true)
         };
-        match target {
-            Some(t) => {
-                self.projects.swap(idx, t);
-                true
-            }
-            None => false,
+        if moved {
+            self.reorder_projects(&blocks);
+        }
+        moved
+    }
+
+    /// Move a whole project group one step up or down.
+    pub fn move_project_group(&mut self, group: &str, up: bool) -> bool {
+        let mut blocks = self.project_blocks();
+        let Some(bi) = blocks
+            .iter()
+            .position(|b| self.projects[b[0]].group.as_deref() == Some(group))
+        else {
+            return false;
+        };
+        let moved = move_element(&mut blocks, bi, up, |_| true);
+        if moved {
+            self.reorder_projects(&blocks);
+        }
+        moved
+    }
+
+    /// Put a project into a group (`None` removes it from its group).
+    pub fn set_project_group(&mut self, project_name: &str, group: Option<String>) {
+        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+            project.group = group.as_deref().and_then(normalize_group);
+        }
+    }
+
+    /// Rename a project group across its members; `None` dissolves it.
+    pub fn rename_project_group(&mut self, group: &str, new_name: Option<String>) {
+        let new_name = new_name.as_deref().and_then(normalize_group);
+        for project in self
+            .projects
+            .iter_mut()
+            .filter(|p| p.group.as_deref() == Some(group))
+        {
+            project.group = new_name.clone();
         }
     }
 }
@@ -1318,6 +1406,7 @@ mod tests {
             copy_patterns: vec![],
             setup_commands: vec![],
             run_command: None,
+            group: None,
         }
     }
 
@@ -1836,6 +1925,63 @@ mod tests {
         );
         assert!(!cfg.move_project("/c", false));
         assert!(!cfg.move_project("/missing", true));
+    }
+
+    fn project_names(cfg: &Config) -> Vec<&str> {
+        cfg.projects_ordered()
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect()
+    }
+
+    fn grouped_projects() -> Config {
+        let mut cfg = empty_config();
+        for name in ["A", "G1", "B", "G2"] {
+            cfg.add_project(name.into(), format!("/{name}"));
+        }
+        cfg.set_project_group("G1", Some("work".into()));
+        cfg.set_project_group("G2", Some(" work ".into()));
+        cfg
+    }
+
+    #[test]
+    fn projects_ordered_gathers_group_members_at_the_first_members_slot() {
+        assert_eq!(project_names(&grouped_projects()), ["A", "G1", "G2", "B"]);
+    }
+
+    #[test]
+    fn move_project_jumps_over_whole_groups_and_stays_inside_its_own() {
+        let mut cfg = grouped_projects();
+        assert!(cfg.move_project("/B", true));
+        assert_eq!(project_names(&cfg), ["A", "B", "G1", "G2"]);
+        assert!(!cfg.move_project("/G1", true));
+        assert!(cfg.move_project("/G1", false));
+        assert_eq!(project_names(&cfg), ["A", "B", "G2", "G1"]);
+        assert!(!cfg.move_project("/G1", false));
+    }
+
+    #[test]
+    fn move_project_group_moves_all_members() {
+        let mut cfg = grouped_projects();
+        assert!(cfg.move_project_group("work", true));
+        assert_eq!(project_names(&cfg), ["G1", "G2", "A", "B"]);
+        assert!(!cfg.move_project_group("work", true));
+        assert!(!cfg.move_project_group("missing", true));
+    }
+
+    #[test]
+    fn rename_project_group_renames_or_dissolves() {
+        let mut cfg = grouped_projects();
+        cfg.rename_project_group("work", Some("job".into()));
+        assert!(
+            cfg.projects
+                .iter()
+                .filter(|p| p.group.as_deref() == Some("job"))
+                .count()
+                == 2
+        );
+        cfg.rename_project_group("job", None);
+        assert!(cfg.projects.iter().all(|p| p.group.is_none()));
     }
 
     #[test]

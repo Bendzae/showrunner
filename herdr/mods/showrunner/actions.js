@@ -78,6 +78,12 @@ export async function perform(action, item, at) {
       return act("Ungrouping", ["group", "ungroup", project.name, group], { success: `Group '${group}' dissolved`, on });
     case "set-group":
       return picker("group", item);
+    case "rename-project-group":
+      return form("rename-project-group", item);
+    case "ungroup-projects":
+      return act("Ungrouping", ["project", "ungroup", item.projectGroup], { success: `Group '${item.projectGroup}' dissolved`, on });
+    case "set-project-group":
+      return picker("project-group", item);
     case "set-base":
       return picker("base", item);
     case "checkout-branch":
@@ -332,6 +338,15 @@ export const FORMS = {
       act("Renaming group", ["group", "rename", p.item.project.name, p.item.group, v.name.trim()], { on: p.item.machine ?? null });
     },
   },
+  "rename-project-group": {
+    title: (p) => `Rename ${p.item.projectGroup}`,
+    action: "Rename",
+    fields: [{ id: "name", label: "Name", value: (p) => p.item.projectGroup }],
+    submit: (v, p) => {
+      if (!v.name.trim()) return "Group name cannot be empty";
+      act("Renaming group", ["project", "rename-group", p.item.projectGroup, v.name.trim()], { on: p.item.machine ?? null });
+    },
+  },
   "run-command": {
     title: (p) => `Run command for ${p.item.project.name}`,
     action: "Run",
@@ -419,6 +434,18 @@ export const PICKERS = {
     create: true,
     pick: (value, p) => {
       const args = ["task", "set-group", p.item.project.name, p.item.task.name];
+      if (value !== "No group") args.push(value);
+      act("Setting group", args, { on: p.item.machine ?? null });
+    },
+  },
+  "project-group": {
+    title: (p) => `Group for ${p.item.project.name}`,
+    load: async (p) => ["No group", ...(p.item.projectGroups ?? [])],
+    current: (p) => p.item.project.group ?? "No group",
+    create: true,
+    icon: "folder",
+    pick: (value, p) => {
+      const args = ["project", "set-group", p.item.project.name];
       if (value !== "No group") args.push(value);
       act("Setting group", args, { on: p.item.machine ?? null });
     },

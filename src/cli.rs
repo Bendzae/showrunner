@@ -58,6 +58,9 @@ Managing tasks and sessions (usable from inside a session):
 What the TUI's menus do:
   showrunner project add <path> [--name <n>] | delete <project> --yes
   showrunner project move <project> up|down | set-run <project> [<command>]
+  showrunner project set-group <project> [<group>]  (omit to ungroup)
+  showrunner project rename-group <group> <new> | ungroup <group>
+  showrunner project move-group <group> up|down
   showrunner project branches <project> | checkout <project> <branch> | fetch <project>
   showrunner task archive|unarchive|update|push|checkout <project> <task>
   showrunner task move <project> <task> up|down
@@ -471,8 +474,8 @@ fn cmd_list(args: &[String]) -> Result<()> {
 
     // Projects on a host (`ec2:/…`) are listed by that host, under `hosts`.
     let projects: Vec<&crate::config::Project> = cfg
-        .projects
-        .iter()
+        .projects_ordered()
+        .into_iter()
         .filter(|p| remote::host_of_path(&p.path).is_none())
         .filter(|p| project_filter.is_none_or(|f| &p.name == f))
         .collect();
@@ -575,6 +578,7 @@ fn cmd_list(args: &[String]) -> Result<()> {
                 let mut v = json!({
                     "name": p.name,
                     "path": p.path,
+                    "group": p.group,
                     "run": session::run_session_name(&p.name),
                     "run_command": p.run_command,
                     "space": session::project_space(&p.name),
@@ -647,7 +651,12 @@ fn cmd_list(args: &[String]) -> Result<()> {
     };
 
     for project in projects {
-        println!("{}  ({})", project.name, project.path);
+        let group = project
+            .group
+            .as_deref()
+            .map(|g| format!("  group={g}"))
+            .unwrap_or_default();
+        println!("{}  ({}){group}", project.name, project.path);
         let stacks = project.stack_positions();
         for task in project.tasks_ordered() {
             let archived = if task.archived { "  [archived]" } else { "" };

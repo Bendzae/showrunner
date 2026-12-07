@@ -25,11 +25,17 @@ pub fn cmd_project(args: &[String]) -> Result<()> {
         Some("checkout") => project_checkout(rest),
         Some("fetch") => project_fetch(rest),
         Some("set-run") => project_set_run(rest),
+        Some("set-group") => project_set_group(rest),
+        Some("rename-group") => project_rename_group(rest),
+        Some("ungroup") => project_ungroup(rest),
+        Some("move-group") => project_move_group(rest),
         _ => bail!(
             "usage: project add <path> [--name <n>] | project delete <project> --yes | \
              project move <project> up|down | project branches <project> | \
              project checkout <project> <branch> | project fetch <project> | \
-             project set-run <project> [<command>]"
+             project set-run <project> [<command>] | project set-group <project> [<group>] | \
+             project rename-group <group> <new name> | project ungroup <group> | \
+             project move-group <group> up|down"
         ),
     }
 }
@@ -190,6 +196,73 @@ fn project_set_run(args: &[String]) -> Result<()> {
             "run command saved"
         }
     );
+    Ok(())
+}
+
+fn project_set_group(args: &[String]) -> Result<()> {
+    let (name, group) = match args {
+        [name] => (name, None),
+        [name, group] => (name, config::normalize_group(group)),
+        _ => bail!("usage: project set-group <project> [<group>]   (omit the group to ungroup)"),
+    };
+    load_project(&Config::load()?, name)?;
+    let name = name.clone();
+    let shown = group.clone();
+    Config::modify(move |c| c.set_project_group(&name, group))?;
+    match shown {
+        Some(g) => println!("project moved to group '{g}'"),
+        None => println!("project removed from its group"),
+    }
+    Ok(())
+}
+
+fn project_group_exists(group: &str) -> Result<()> {
+    if !Config::load()?
+        .projects
+        .iter()
+        .any(|p| p.group.as_deref() == Some(group))
+    {
+        bail!("project group '{group}' not found");
+    }
+    Ok(())
+}
+
+fn project_rename_group(args: &[String]) -> Result<()> {
+    let [group, new_name] = args else {
+        bail!("usage: project rename-group <group> <new name>");
+    };
+    let Some(new_name) = config::normalize_group(new_name) else {
+        bail!("a group needs a name");
+    };
+    project_group_exists(group)?;
+    let group = group.clone();
+    let shown = new_name.clone();
+    Config::modify(move |c| c.rename_project_group(&group, Some(new_name)))?;
+    println!("project group renamed to '{shown}'");
+    Ok(())
+}
+
+fn project_ungroup(args: &[String]) -> Result<()> {
+    let [group] = args else {
+        bail!("usage: project ungroup <group>");
+    };
+    project_group_exists(group)?;
+    let group = group.clone();
+    Config::modify(move |c| c.rename_project_group(&group, None))?;
+    println!("project group dissolved");
+    Ok(())
+}
+
+fn project_move_group(args: &[String]) -> Result<()> {
+    let [group, dir] = args else {
+        bail!("usage: project move-group <group> up|down");
+    };
+    let up = direction(dir)?;
+    project_group_exists(group)?;
+    let group = group.clone();
+    Config::modify(move |c| {
+        c.move_project_group(&group, up);
+    })?;
     Ok(())
 }
 

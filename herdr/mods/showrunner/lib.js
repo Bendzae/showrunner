@@ -263,7 +263,7 @@ export const sessionRef = (s) => s.cm_name;
 export const taskRef = (project, task) => `${project.name}/${task.name}`;
 
 // What `a` offers on an item, in the TUI's order and with its keys.
-// `item`: { kind, project, task?, group?, session?, run?, archivedView }.
+// `item`: { kind, project, task?, group?, projectGroup?, session?, run?, archivedView }.
 export function menuItems(item) {
   const { kind, task, session } = item;
   const runItem = { key: "x", label: "Run", action: "run" };
@@ -284,7 +284,13 @@ export function menuItems(item) {
         { key: "b", label: "Checkout branch", action: "checkout-branch" },
         { key: "f", label: "Fetch & pull all branches", action: "fetch" },
         { key: "y", label: "Copy path", action: "copy-path" },
+        { key: "g", label: "Set group", action: "set-project-group" },
         { key: "d", label: "Delete", action: "delete", danger: true },
+      ];
+    case "project-group":
+      return [
+        { key: "g", label: "Rename group", action: "rename-project-group" },
+        { key: "G", label: "Ungroup projects", action: "ungroup-projects" },
       ];
     case "adhoc-group":
       return [{ key: "A", label: "New adhoc session", action: "new-adhoc" }];

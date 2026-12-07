@@ -390,6 +390,7 @@ fn snapshot_from_listing(
             copy_patterns: Vec::new(),
             setup_commands: Vec::new(),
             run_command: None,
+            group: None,
         });
     }
     snapshot
