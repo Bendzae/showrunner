@@ -47,6 +47,7 @@ export default class ShowrunnerStatus extends View {
         .child(hint("⌃/", "tree ⇄ terminal"))
         .child(hint("⌃'", "panels"))
         .child(hint("⌃;", "coordinator"))
-        .child(hint("⌘K", "sessions"))));
+        .child(hint("⌘K", "sessions"))
+        .child(hint("⌘J", "todos"))));
   }
 }

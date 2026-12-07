@@ -308,6 +308,14 @@ fn find<'a>(todos: &'a mut [Todo], id: &str) -> Result<&'a mut Todo> {
         .ok_or_else(|| anyhow::anyhow!("no todo has the id {id} (see `showrunner user-todo list`)"))
 }
 
+/// Gone for good, from the todos that depended on it too; nobody is told.
+fn delete(todos: &mut Vec<Todo>, id: &str) {
+    todos.retain(|t| t.id != id);
+    for todo in todos.iter_mut() {
+        todo.depends_on.retain(|d| d != id);
+    }
+}
+
 fn parse_deps(text: &str, todos: &[Todo], own: Option<&str>) -> Result<Vec<String>> {
     let deps: Vec<String> = text
         .split([',', ' '])
@@ -355,7 +363,7 @@ const USAGE: &str = "usage: user-todo list [--json] [--all] | show <id> [--json]
   | add <title> [--details <text>] [--priority p0..p3] [--due <when>] [--depends-on <ids>] [--rank <n>]
   | update <id> [--title <t>] [--details <text>] [--priority p0..p3] [--due <when>|--no-due]
                [--depends-on <ids>] [--rank <n>|--no-rank]
-  | done|wontdo <id> [--note <text>] | note <id> <text> | reopen <id>";
+  | done|wontdo <id> [--note <text>] | note <id> <text> | reopen <id> | delete <id>";
 
 pub fn cmd_user_todo(args: &[String]) -> Result<()> {
     let Some(sub) = args.first().map(String::as_str) else {
@@ -526,6 +534,12 @@ pub fn cmd_user_todo(args: &[String]) -> Result<()> {
             todo.closed_at = None;
             tell_creator(todo, "reopened");
         }
+        "delete" => {
+            let id = one_id()?;
+            find(&mut todos, &id)?;
+            delete(&mut todos, &id);
+            println!("Deleted [id {id}].");
+        }
         _ => bail!("{USAGE}"),
     }
     save(&list, &todos)
@@ -588,6 +602,16 @@ mod tests {
         let listed = ordered(&todos, 0, &HashMap::new());
         assert_eq!(listed[3].blocked_by, ["b"]);
         assert!(listed[0].blocked_by.is_empty());
+    }
+
+    #[test]
+    fn deleting_drops_the_todo_and_what_waited_on_it_is_free() {
+        let mut a = todo("a", 0);
+        a.depends_on = vec!["b".into()];
+        let mut todos = vec![a, todo("b", 1)];
+        delete(&mut todos, "b");
+        assert_eq!(todos.len(), 1);
+        assert!(todos[0].depends_on.is_empty());
     }
 
     #[test]

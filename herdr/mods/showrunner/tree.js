@@ -11,7 +11,7 @@ import { spaces, focused, run, theme, settings, shared, setShared, nextCommand, 
 import { sr, act, clean, loadConfig, liveSessions, liveRuns, schedulerAddress, tabAddress, guessedStatus, worst, menuItems, show, runAct, qualify, bare, machineOf, hcMachines, reconnectMachine } from "./lib.js";
 import { perform, openMenu, form } from "./actions.js";
 import { togglePanel, showPanel, panelEntries } from "./panels.js";
-import { toggleTodos } from "./todos.js";
+import { toggleTodos, openTodoSwitcher } from "./todos.js";
 import { icon, programIcon, statusGlyph, prColor, diffBadge, activityBadge, avatar, avatarColor, linearId, prSummary } from "./ui.js";
 
 const H = { coordinator: 34, routines: 30, routine: 26, machine: 34, project: 34, group: 26, task: 28, session: 26, stopped: 26, "adhoc-group": 26, adhoc: 26, "other-head": 32, space: 28, hint: 30 };
@@ -175,6 +175,7 @@ export class Tree {
     else if (c === "panels") this.panelMenu();
     else if (c === "coordinator") this.openCoordinator();
     else if (c === "switcher") this.openSwitcher();
+    else if (c === "todos") openTodoSwitcher(this.handle.is_focused() ? "tree" : focused()?.pane ?? null);
     else if (c === "collapse") this.collapseAll();
     // `showrunner.select:<row key>`, e.g. `s:cm__app__fix__main` or `t:app/Fix login`.
     else if (c.startsWith("select:")) { this.expandTo(c.slice(7)); this.select(c.slice(7)); this.handle.focus(); }

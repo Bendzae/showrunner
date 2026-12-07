@@ -5,7 +5,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { theme, run, notify, layout } from "herdr";
+import { theme, run, notify, layout, openOverlay, focused } from "herdr";
 import { sr, clean, liveSessions, show } from "./lib.js";
 
 export const TODOS_BLOCK = "todos";
@@ -25,7 +25,34 @@ export function toggleTodos() {
   run(todosHidden() ? "layout.show" : "layout.hide", { id: TODOS_BLOCK });
 }
 
-function dueLabel(due) {
+// The todo switcher (⌘J); Esc gives the keyboard back to `back`: "tree" or a pane.
+export function openTodoSwitcher(back = focused()?.pane ?? null) {
+  openOverlay({ mod: "showrunner", kind: "dialog", width: 640, height: 470, props: { view: "todo-switcher", back } });
+}
+
+export async function loadTodos() {
+  const r = await sr(["user-todo", "list", "--json"]);
+  if (r.code !== 0) throw new Error(clean(r.stderr) || "showrunner did not answer");
+  return JSON.parse(r.stdout);
+}
+
+// Done, won't do, delete…: false (and an error shown) when it didn't change.
+export async function changeTodo(args) {
+  const r = await sr(["user-todo", ...args]);
+  if (r.code !== 0) notify({ title: "The todo didn't change", body: clean(r.stderr), level: "error" });
+  return r.code === 0;
+}
+
+// The session that asked: its terminal when it runs, else its row in the tree.
+export function jumpToCreator(todo) {
+  const cm = todo.created_by;
+  if (!cm) return notify({ title: "No session asked for this one", level: "info", timeout: 3000 });
+  const live = liveSessions()[cm];
+  if (live) show(cm.split("__").slice(0, 3).join("__"), cm, live.address, true);
+  else run(`showrunner.select:s:${cm}`);
+}
+
+export function dueLabel(due) {
   if (!due) return null;
   const left = due - Date.now() / 1000;
   if (left <= 0) return ["overdue", true];
@@ -35,10 +62,10 @@ function dueLabel(due) {
   return [`due ${at.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}`, false];
 }
 
-const priorityColor = (t, p) => [t.blocked, t.ansi3, t.muted, t.dim][p] ?? t.dim;
+export const priorityColor = (t, p) => [t.blocked, t.ansi3, t.muted, t.dim][p] ?? t.dim;
 
 // "project/task/session" → "task/session", "task" for a main session.
-function shortRef(ref) {
+export function shortRef(ref) {
   const [, task, session] = (ref ?? "").split("/");
   if (!task) return ref ?? "";
   return session === "main" ? task : `${task}/${session}`;
@@ -59,28 +86,22 @@ export class Todos {
     if (this.loading) return;
     this.loading = true;
     cx.spawn(async (cx) => {
-      const r = await sr(["user-todo", "list", "--json"]);
+      try { this.todos = await loadTodos(); this.error = null; } catch (e) { this.error = String(e?.message ?? e); }
       this.loading = false;
-      if (r.code === 0) {
-        try { this.todos = JSON.parse(r.stdout); this.error = null; } catch (e) { this.error = String(e); }
-      } else {
-        this.error = clean(r.stderr) || "showrunner did not answer";
-      }
       cx.notify();
     });
   }
 
   change(cx, args, done) {
     cx.spawn(async (cx) => {
-      const r = await sr(["user-todo", ...args]);
-      if (r.code !== 0) notify({ title: "The todo didn't change", body: clean(r.stderr), level: "error" });
-      else done?.();
+      if (await changeTodo(args)) done?.();
       this.load(cx);
     });
   }
 
   toggle(cx, id) {
     this.open = this.open === id ? null : id;
+    this.armed = null;
     this.note.set_value("");
     cx.notify();
   }
@@ -96,14 +117,13 @@ export class Todos {
     this.change(cx, ["note", this.open, note], () => this.note.set_value(""));
   }
 
-  // The session that asked: its terminal when it runs, else its row in the tree.
-  jump(todo) {
-    const cm = todo.created_by;
-    if (!cm) return notify({ title: "No session asked for this one", level: "info", timeout: 3000 });
-    const live = liveSessions()[cm];
-    if (live) show(cm.split("__").slice(0, 3).join("__"), cm, live.address, true);
-    else run(`showrunner.select:s:${cm}`);
+  // A first click arms it, the second deletes.
+  remove(cx, todo) {
+    if (this.armed !== todo.id) { this.armed = todo.id; return cx.notify(); }
+    this.change(cx, ["delete", todo.id], () => { this.open = null; this.armed = null; });
   }
+
+  jump(todo) { jumpToCreator(todo); }
 
   render() {
     const t = theme();
@@ -139,6 +159,7 @@ export class Todos {
           .child(small(`todo-done-${todo.id}`, "✓ Done", (cx) => this.close(cx, todo, "done"), t.done))
           .child(small(`todo-wontdo-${todo.id}`, "✕ Won't do", (cx) => this.close(cx, todo, "wontdo")))
           .child(small(`todo-addnote-${todo.id}`, "Add note", (cx) => this.addNote(cx)))
+          .child(small(`todo-delete-${todo.id}`, this.armed === todo.id ? "Delete for good?" : "Delete", (cx) => this.remove(cx, todo), this.armed === todo.id ? t.blocked : null))
           .child(div().flex_1())
           .child(small(`todo-session-${todo.id}`, "Go to session ↗", () => this.jump(todo))));
     });
@@ -148,6 +169,7 @@ export class Todos {
         .child(div().text_size(11).font_semibold().text_color(t.dim).child("FOR YOU"))
         .when(this.todos.length > 0, (el) => el.child(div().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.muted).child(String(this.todos.length))))
         .child(div().flex_1())
+        .child(small("todos-switcher", "⌘J", () => openTodoSwitcher()))
         .child(small("todos-hide", "Hide", () => toggleTodos())))
       .child(v_flex().id("todos-body").flex_1().min_h(0).overflow_y_scrollbar().px(4).pb(6).gap(1)
         .when(Boolean(empty), (el) => el.child(div().px(8).py(4).text_size(12).text_color(t.dim).child(empty)))

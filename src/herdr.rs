@@ -58,13 +58,14 @@ const FILES: &[(&str, &str)] = files![
 
 /// The keys, in the layout's own section: `Ctrl-/` jumps between the tree and
 /// the terminal, `Ctrl-'` picks the right panel, `Ctrl-;` opens the Coordinator,
-/// `Cmd-K` switches sessions.
+/// `Cmd-K` switches sessions, `Cmd-J` lists the person's todos.
 const KEY_SECTION: &str = "layout:showrunner";
-const KEYS: [(&str, &str); 4] = [
+const KEYS: [(&str, &str); 5] = [
     ("ctrl-/", "showrunner.toggle"),
     ("ctrl-'", "showrunner.panels"),
     ("ctrl-;", "showrunner.coordinator"),
     ("cmd-k", "showrunner.switcher"),
+    ("cmd-j", "showrunner.todos"),
 ];
 
 pub fn default_home() -> PathBuf {
@@ -152,7 +153,7 @@ pub fn install(home: &Path, bin: Option<&str>, keys: bool) -> Result<Installed> 
             notes.push(
                 "keys.json: in the Showrunner layout ctrl-/ jumps between the tree and the \
                  terminal, ctrl-' picks the right panel, ctrl-; opens the coordinator, cmd-k \
-                 switches sessions (Herdr no longer updates an edited keys.json's defaults: add \
+                 switches sessions, cmd-j lists your todos (Herdr no longer updates an edited keys.json's defaults: add \
                  new ones by hand)"
                     .to_string(),
             );

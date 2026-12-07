@@ -8,7 +8,7 @@ import { menuItems, enqueue, show } from "./lib.js";
 import { FORMS, PICKERS, agentChoices, loadKnownAgents, toBranch } from "./actions.js";
 import { icon, keycap, statusGlyph } from "./ui.js";
 import { showPanel, panelFocus } from "./panels.js";
-import { toggleTodos } from "./todos.js";
+import { toggleTodos, loadTodos, changeTodo, jumpToCreator, dueLabel, priorityColor, shortRef } from "./todos.js";
 
 // Closing gives the keyboard back to the tree, then has it run `jobs` (which
 // may move the keyboard on). Queued first: a closed popup changes nothing.
@@ -411,6 +411,178 @@ export class Switcher {
             .child(label)
             .when(Boolean(note), (el) => el.child(div().flex_none().text_size(11).text_color(note[1]).child(note[0])));
         })));
+  }
+}
+
+// The person's todos (⌘J), as the session switcher lists sessions: type to
+// filter, ↑↓ to move, Enter goes to the session that asked; d done, w won't do,
+// x twice deletes; D / W ask for a note first, n only adds one. Typing goes to
+// the filter or the note; Enter or Esc there hands the keys back to the list.
+export class TodoSwitcher {
+  init(cx) {
+    this.handle = cx.focus_handle();
+    this.query = "";
+    this.at = 0;
+    this.armed = null;
+    this.todos = null;
+    this.input = InputState.new({ placeholder: "Filter todos ( / )" });
+    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; cx.notify(); });
+    this.input.on("submit", (_e, cx) => { this.handle.focus(); cx.notify(); });
+    // { how: "done" | "wontdo" | "note", id }: the note field is open for it.
+    this.noting = null;
+    this.note = InputState.new({ placeholder: "A note for the agent…" });
+    this.note.on("submit", (_e, cx) => this.submitNote(cx));
+    this.handle.focus();
+    cx.timer.after(300, () => this.handle.focus());
+    this.load(cx);
+  }
+
+  load(cx) {
+    cx.spawn(async (cx) => {
+      try { this.todos = await loadTodos(); this.error = null; } catch (e) { this.error = String(e?.message ?? e); }
+      cx.notify();
+    });
+  }
+
+  matches() {
+    const q = this.query.trim();
+    return (this.todos ?? []).map((x, i) => [fuzzy(q, `${x.title} ${x.created_by_ref ?? ""}`), i, x]).filter(([s]) => s !== null)
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, i, x]) => ({ ...x, n: i + 1 }));
+  }
+
+  act(cx, todo, args) {
+    if (!todo) return;
+    this.armed = null;
+    cx.spawn(async (cx) => {
+      if (await changeTodo(args)) this.load(cx);
+    });
+  }
+
+  startNote(cx, todo, how) {
+    if (!todo) return;
+    this.noting = { how, id: todo.id };
+    this.note.set_value("");
+    this.note.focus();
+  }
+
+  submitNote(cx) {
+    const n = this.noting;
+    const text = this.note.value().trim();
+    this.noting = null;
+    this.handle.focus();
+    if (!n || (n.how === "note" && !text)) return cx.notify();
+    const args = n.how === "note" ? ["note", n.id, text] : [n.how, n.id, ...(text ? ["--note", text] : [])];
+    this.act(cx, { id: n.id }, args);
+    cx.notify();
+  }
+
+  remove(cx, todo) {
+    if (!todo) return;
+    if (this.armed !== todo.id) { this.armed = todo.id; return; }
+    this.act(cx, todo, ["delete", todo.id]);
+  }
+
+  jump(todo) {
+    if (!todo) return;
+    jumpToCreator(todo);
+    closeOverlay(props().overlay);
+  }
+
+  cancel() {
+    const back = props().back;
+    if (back === "tree") return close();
+    if (back) run("pane.focus", { pane: back });
+    closeOverlay(props().overlay);
+  }
+
+  render() {
+    const t = theme();
+    const list = this.matches();
+    this.at = Math.min(this.at, Math.max(0, list.length - 1));
+    const current = list[this.at];
+    if (this.armed && this.armed !== current?.id) this.armed = null;
+    const ROW = 44, MAX = 308;
+    const fit = Math.floor(MAX / ROW);
+    const start = Math.max(0, Math.min(this.at - Math.floor(fit / 2), list.length - fit));
+    const step = (by) => { this.at = Math.max(0, Math.min(list.length - 1, this.at + by)); };
+    if (this.noting && this.noting.id !== current?.id) this.noting = null;
+    const filtering = !this.handle.is_focused() && !this.noting;
+    const hint = (id, keyName, label, onClick, color) => h_flex().id(id).h(22).px(6).gap(5).flex_none().items_center().rounded(5)
+      .text_size(11.5).text_color(color ?? t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); cx.notify(); })
+      .child(keycap(t, keyName)).child(label);
+    const empty = this.error ?? (this.todos === null ? "Loading…" : !this.todos.length ? "Nothing needs you right now." : !list.length ? "Nothing matches" : null);
+    return v_flex().id("sr-todo-switcher").track_focus(this.handle).w_full().min_h(0).p(18).gap(10).bg(t.popover).text_size(13)
+      .on_key_down((e, cx) => {
+        const ctrl = e.modifiers?.control;
+        const k = e.key.length === 1 ? e.key_char ?? e.key : e.key;
+        if (this.noting) {
+          if (e.key !== "escape") return;
+          this.noting = null;
+          this.handle.focus();
+        }
+        else if (e.key === "escape") { if (filtering) this.handle.focus(); else this.cancel(); }
+        else if (e.key === "down" || (ctrl && e.key === "n")) step(1);
+        else if (e.key === "up" || (ctrl && e.key === "p")) step(-1);
+        else if (filtering || e.modifiers?.platform || ctrl || e.modifiers?.alt) return;
+        else if (k === "j") step(1);
+        else if (k === "k") step(-1);
+        else if (e.key === "enter") this.jump(current);
+        else if (k === "d") this.act(cx, current, ["done", current?.id]);
+        else if (k === "w") this.act(cx, current, ["wontdo", current?.id]);
+        else if (k === "D") this.startNote(cx, current, "done");
+        else if (k === "W") this.startNote(cx, current, "wontdo");
+        else if (k === "n") this.startNote(cx, current, "note");
+        else if (k === "x") this.remove(cx, current);
+        else if (k === "/") this.input.focus();
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(title(t, "Todos for you", "↑↓ · ↵ session · d/D done · w/W won't do · n note · x delete · Esc"))
+      .child(h_flex().id("sr-todo-filter").h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1()
+        .border_color(filtering ? t.accent : t.border).bg(t.background).cursor_text()
+        .on_click((_e, cx) => { this.input.focus(); cx.notify(); })
+        .child(icon("search", 15, t.dim))
+        .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)))
+      .child(v_flex().h(MAX).min_h(0)
+        .when(Boolean(empty), (el) => el.child(div().p(8).text_color(t.dim).child(empty)))
+        .children(list.slice(start, start + fit).map((x, i) => {
+          const index = start + i;
+          const due = dueLabel(x.due);
+          const blocked = x.blocked_by.length > 0;
+          const facts = [
+            `p${x.priority}`,
+            ...(due ? [due[0]] : []),
+            ...(blocked ? [`waiting on ${x.blocked_by.length}`] : []),
+            ...(x.created_by_ref ? [shortRef(x.created_by_ref)] : []),
+          ];
+          return h_flex().id(`sr-td-${x.id}`).h(ROW).flex_none().px(10).gap(9).rounded(7).items_center()
+            .when(index === this.at, (el) => el.bg(t.selected))
+            .when(blocked && index !== this.at, (el) => el.opacity(0.55))
+            .hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => { this.at = index; cx.notify(); })
+            .child(div().size(8).flex_none().rounded(4).bg(priorityColor(t, x.priority)))
+            .child(v_flex().flex_1().min_w(0)
+              .child(div().truncate().text_color(t.foreground).child(`${x.n}. ${x.title}`))
+              .child(div().truncate().text_size(11).text_color(due?.[1] ? t.blocked : t.dim).child(facts.join(" · "))));
+        })))
+      .when(Boolean(this.noting), (el) => {
+        const what = { done: "Enter: done with this note", wontdo: "Enter: won't do, with this note", note: "Enter: add the note" }[this.noting.how];
+        return el.child(h_flex().flex_none().gap(8).items_center()
+          .child(div().id("sr-td-note-field").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(t.accent).bg(t.background)
+            .child(Input.new(this.note).h_full().text_size(12.5).text_color(t.foreground)))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(`${what} · Esc`)));
+      })
+      .when(Boolean(current) && !this.noting, (el) => el.child(h_flex().flex_none().gap(4).pt(6).border_t(1).border_color(t.border)
+        .child(hint("sr-td-done", "d", "Done", (cx) => this.act(cx, current, ["done", current.id]), t.done))
+        .child(hint("sr-td-done-note", "D", "+ note", (cx) => this.startNote(cx, current, "done"), t.done))
+        .child(hint("sr-td-wontdo", "w", "Won't do", (cx) => this.act(cx, current, ["wontdo", current.id])))
+        .child(hint("sr-td-wontdo-note", "W", "+ note", (cx) => this.startNote(cx, current, "wontdo")))
+        .child(hint("sr-td-note", "n", "Note", (cx) => this.startNote(cx, current, "note")))
+        .child(hint("sr-td-delete", "x", this.armed === current?.id ? "x again to delete" : "Delete", (cx) => this.remove(cx, current), this.armed === current?.id ? t.blocked : null))
+        .child(div().flex_1())
+        .child(hint("sr-td-jump", "↵", "Go to session", () => this.jump(current)))));
   }
 }
 
