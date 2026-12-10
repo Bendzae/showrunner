@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::remote;
+
 /// Serializes config / sessions.json reads-modify-writes across threads so
 /// concurrent ops (e.g. two async session creations) don't clobber each other.
 static IO_LOCK: Mutex<()> = Mutex::new(());
@@ -1117,12 +1119,26 @@ impl Config {
         }
     }
 
+    /// Projects on a host are listed here too (as `host:path`) and may share a
+    /// local project's name: a name here means the local one.
+    pub fn local_project(&self, name: &str) -> Option<&Project> {
+        self.projects
+            .iter()
+            .find(|p| p.name == name && remote::host_of_path(&p.path).is_none())
+    }
+
+    pub fn local_project_mut(&mut self, name: &str) -> Option<&mut Project> {
+        self.projects
+            .iter_mut()
+            .find(|p| p.name == name && remote::host_of_path(&p.path).is_none())
+    }
+
     pub fn has_project_at(&self, path: &str) -> bool {
         self.projects.iter().any(|p| p.path == path)
     }
 
     pub fn add_task(&mut self, project_name: &str, task_name: String, branch: String) -> bool {
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             if !project.tasks.iter().any(|t| t.name == task_name) {
                 project.tasks.push(Task {
                     name: task_name,
@@ -1139,7 +1155,7 @@ impl Config {
     }
 
     pub fn remove_task(&mut self, project_name: &str, task_name: &str) -> bool {
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             let before = project.tasks.len();
             project.tasks.retain(|t| t.name != task_name);
             return project.tasks.len() < before;
@@ -1154,7 +1170,7 @@ impl Config {
         task_name: &str,
         base_branch: Option<String>,
     ) -> bool {
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             if let Some(task) = project.tasks.iter_mut().find(|t| t.name == task_name) {
                 task.base_branch = base_branch
                     .map(|b| b.trim().to_string())
@@ -1168,9 +1184,7 @@ impl Config {
     /// Put a task into a group (`None` removes it from its group).
     pub fn set_task_group(&mut self, project_name: &str, task_name: &str, group: Option<String>) {
         if let Some(task) = self
-            .projects
-            .iter_mut()
-            .find(|p| p.name == project_name)
+            .local_project_mut(project_name)
             .and_then(|p| p.tasks.iter_mut().find(|t| t.name == task_name))
         {
             task.group = group.as_deref().and_then(normalize_group);
@@ -1179,9 +1193,7 @@ impl Config {
 
     pub fn set_task_linear(&mut self, project_name: &str, task_name: &str, url: Option<String>) {
         if let Some(task) = self
-            .projects
-            .iter_mut()
-            .find(|p| p.name == project_name)
+            .local_project_mut(project_name)
             .and_then(|p| p.tasks.iter_mut().find(|t| t.name == task_name))
         {
             task.linear = url;
@@ -1191,7 +1203,7 @@ impl Config {
     /// Rename a group across its members; `None` dissolves it.
     pub fn rename_group(&mut self, project_name: &str, group: &str, new_name: Option<String>) {
         let new_name = new_name.as_deref().and_then(normalize_group);
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             for task in project
                 .tasks
                 .iter_mut()
@@ -1204,9 +1216,7 @@ impl Config {
 
     /// The configured run command for a project, trimmed; `None` if unset/empty.
     pub fn project_run_command(&self, project_name: &str) -> Option<&str> {
-        self.projects
-            .iter()
-            .find(|p| p.name == project_name)
+        self.local_project(project_name)
             .and_then(|p| p.run_command.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -1215,7 +1225,7 @@ impl Config {
     /// Set (or clear, when empty) the run command for a project. Returns true if
     /// the project was found.
     pub fn set_project_run_command(&mut self, project_name: &str, command: String) -> bool {
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             let trimmed = command.trim();
             project.run_command = if trimmed.is_empty() {
                 None
@@ -1234,7 +1244,7 @@ impl Config {
         task_name: &str,
         archived: bool,
     ) -> bool {
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             if let Some(task) = project.tasks.iter_mut().find(|t| t.name == task_name) {
                 task.archived = archived;
                 return true;
@@ -1245,9 +1255,7 @@ impl Config {
 
     #[allow(dead_code)]
     pub fn find_task(&self, project_name: &str, task_name: &str) -> Option<&Task> {
-        self.projects
-            .iter()
-            .find(|p| p.name == project_name)?
+        self.local_project(project_name)?
             .tasks
             .iter()
             .find(|t| t.name == task_name)
@@ -1361,7 +1369,7 @@ impl Config {
 
     /// Put a project into a group (`None` removes it from its group).
     pub fn set_project_group(&mut self, project_name: &str, group: Option<String>) {
-        if let Some(project) = self.projects.iter_mut().find(|p| p.name == project_name) {
+        if let Some(project) = self.local_project_mut(project_name) {
             project.group = group.as_deref().and_then(normalize_group);
         }
     }
@@ -1932,6 +1940,16 @@ mod tests {
             .iter()
             .map(|p| p.name.as_str())
             .collect()
+    }
+
+    #[test]
+    fn name_lookups_skip_a_host_project_of_the_same_name() {
+        let mut cfg = empty_config();
+        cfg.add_project("App".into(), "ec2:/home/ben/app".into());
+        cfg.add_project("App".into(), "/Users/ben/app".into());
+        assert!(cfg.add_task("App", "Task".into(), "task".into()));
+        assert_eq!(cfg.local_project("App").unwrap().path, "/Users/ben/app");
+        assert!(cfg.remove_task("App", "Task"));
     }
 
     fn grouped_projects() -> Config {

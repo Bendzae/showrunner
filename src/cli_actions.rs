@@ -184,7 +184,7 @@ fn project_set_run(args: &[String]) -> Result<()> {
     let command = command.trim().to_string();
     let cleared = command.is_empty();
     Config::modify(move |c| {
-        if let Some(p) = c.projects.iter_mut().find(|p| p.name == name) {
+        if let Some(p) = c.local_project_mut(&name) {
             p.run_command = Some(command).filter(|c| !c.is_empty());
         }
     })?;
@@ -300,7 +300,7 @@ fn task_move(args: &[String]) -> Result<()> {
     load_task(&load_project(&Config::load()?, project)?, task)?;
     let (project, task) = (project.clone(), task.clone());
     Config::modify(move |c| {
-        if let Some(p) = c.projects.iter_mut().find(|p| p.name == project) {
+        if let Some(p) = c.local_project_mut(&project) {
             p.move_task(&task, up);
         }
     })?;
@@ -424,7 +424,7 @@ fn group_move(args: &[String]) -> Result<()> {
     load_project(&Config::load()?, project)?;
     let (project, group) = (project.clone(), group.clone());
     Config::modify(move |c| {
-        if let Some(p) = c.projects.iter_mut().find(|p| p.name == project) {
+        if let Some(p) = c.local_project_mut(&project) {
             p.move_group(&group, up, archived);
         }
     })?;

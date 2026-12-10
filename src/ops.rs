@@ -321,9 +321,7 @@ pub fn kill_session(cm_name: &str) -> Result<()> {
 
 /// Look up a project by name in the loaded config.
 pub fn find_project<'a>(cfg: &'a Config, name: &str) -> Result<&'a Project> {
-    cfg.projects
-        .iter()
-        .find(|p| p.name == name)
+    cfg.local_project(name)
         .ok_or_else(|| anyhow::anyhow!("project '{name}' not found"))
 }
 

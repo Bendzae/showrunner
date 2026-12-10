@@ -505,9 +505,7 @@ fn start_session(routine: &Routine, now: DateTime<Local>, state: &Mutex<States>)
     let cfg = Config::load()?;
     let name = routine.project.as_deref().unwrap_or_default();
     let project = cfg
-        .projects
-        .iter()
-        .find(|p| p.name == name)
+        .local_project(name)
         .ok_or_else(|| anyhow!("no project '{name}'"))?;
     let agent = ops::resolve_agent(&cfg, routine.agent.as_deref())?;
     let live = session::list_sessions()?;
@@ -639,7 +637,7 @@ fn validate(cfg: &Config, routine: &Routine, old: Option<&str>) -> Result<()> {
     match (&routine.command, &routine.project, &routine.prompt) {
         (Some(command), None, None) if !command.trim().is_empty() => {}
         (None, Some(project), Some(prompt)) if !prompt.trim().is_empty() => {
-            if !cfg.projects.iter().any(|p| &p.name == project) {
+            if cfg.local_project(project).is_none() {
                 bail!("no project '{project}'");
             }
             ops::resolve_agent(cfg, routine.agent.as_deref())?;
