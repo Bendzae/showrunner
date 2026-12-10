@@ -3122,6 +3122,12 @@ pub fn delete_task(
         let _ = kill_session(&session.name);
     }
 
+    // Other terminals opened in the task's space, like a shell tab.
+    let space = task_space(project_name, task_name);
+    for terminal in hc::list_all(&[(LABEL_HERDR_SPACE, &space)]).unwrap_or_default() {
+        hc::kill(&terminal.address);
+    }
+
     // Also clean up any orphaned session records (terminal already gone)
     let records = crate::config::load_sessions();
     for (cm_name, record) in &records {
